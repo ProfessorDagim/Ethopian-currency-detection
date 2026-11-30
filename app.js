@@ -22,6 +22,7 @@ let cameraAnimationId = null;
 let isProcessingFrame = false;
 let currentImage = null; // Stored uploaded image
 let lastSpokenTotal = -1;
+let emptyFrameStreak = 0;
 let frameCount = 0;
 let lastFpsTime = performance.now();
 
@@ -348,25 +349,58 @@ function updateDashboard(totalVal, noteCount, breakdown) {
   }
 
   // Auto Speech
-  if (autoVoiceToggle.checked && totalVal > 0 && totalVal !== lastSpokenTotal) {
-    speakAmount(totalVal, noteCount);
-    lastSpokenTotal = totalVal;
+  if (totalVal <= 0) {
+    emptyFrameStreak++;
+    if (activeMode === 'upload' || emptyFrameStreak >= 6) {
+      lastSpokenTotal = -1;
+    }
+  } else {
+    emptyFrameStreak = 0;
+    if (autoVoiceToggle.checked && totalVal !== lastSpokenTotal) {
+      speakAmount(totalVal, noteCount);
+      lastSpokenTotal = totalVal;
+    }
   }
 }
 
+function getDisplayedTotals() {
+  const val = parseInt(totalAmount.innerText.replace(/,/g, ''), 10) || 0;
+  const count = parseInt(totalNotesPill.innerText, 10) || 0;
+  return { val, count };
+}
+
 function speakAmount(val, count) {
+  if (window.BirrVoice) {
+    window.BirrVoice.speak(val, count);
+    return;
+  }
   if (!('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
-  const text = `Total detected: ${val} Ethiopian Birr, with ${count} notes.`;
+  const text = val > 0
+    ? `Total detected: ${val} Ethiopian Birr, with ${count} ${count === 1 ? 'note' : 'notes'}.`
+    : 'No Ethiopian Birr banknotes detected.';
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = 1.0;
   window.speechSynthesis.speak(utterance);
 }
 
 speakBtn.addEventListener('click', () => {
-  const val = parseInt(totalAmount.innerText.replace(/,/g, '')) || 0;
-  const count = parseInt(totalNotesPill.innerText) || 0;
+  const { val, count } = getDisplayedTotals();
   speakAmount(val, count);
+  lastSpokenTotal = val > 0 ? val : -1;
+});
+
+autoVoiceToggle.addEventListener('change', () => {
+  if (autoVoiceToggle.checked) {
+    if (window.BirrVoice) window.BirrVoice.unlockAudio();
+    const { val, count } = getDisplayedTotals();
+    if (val > 0) {
+      speakAmount(val, count);
+      lastSpokenTotal = val;
+    }
+  } else if (window.BirrVoice) {
+    window.BirrVoice.stop();
+  }
 });
 
 // --- SINGLE IMAGE INFERENCE (Upload Mode) ---
@@ -480,6 +514,7 @@ function stopCamera() {
 }
 
 startCamBtn.addEventListener('click', () => {
+  if (window.BirrVoice) window.BirrVoice.unlockAudio();
   if (isCameraRunning) {
     stopCamera();
   } else {
@@ -514,6 +549,7 @@ tabUploadBtn.addEventListener('click', () => {
 });
 
 tabCameraBtn.addEventListener('click', () => {
+  if (window.BirrVoice) window.BirrVoice.unlockAudio();
   activeMode = 'camera';
   tabCameraBtn.classList.add('active');
   tabUploadBtn.classList.remove('active');
@@ -627,5 +663,22 @@ window.addEventListener('paste', (e) => {
 
 // Initialize on page load
 window.addEventListener('DOMContentLoaded', () => {
+  if (window.BirrVoice) {
+    window.BirrVoice.bindUI({
+      audioBasePath: './audio/am',
+      onLanguageChange: () => {
+        const { val, count } = getDisplayedTotals();
+        if (autoVoiceToggle.checked && val > 0) {
+          speakAmount(val, count);
+          lastSpokenTotal = val;
+        } else {
+          lastSpokenTotal = -1;
+        }
+      }
+    });
+    window.BirrVoice.onSpeakingChange((isSpeaking) => {
+      speakBtn.classList.toggle('speaking', isSpeaking);
+    });
+  }
   initModel();
 });
